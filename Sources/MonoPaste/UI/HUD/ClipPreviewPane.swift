@@ -8,6 +8,27 @@ public struct ClipPreviewPane: View {
     public let onPaste: (Bool) -> Void
     public let onTogglePin: () -> Void
     public let onDelete: () -> Void
+    public let onOpenQuickLook: () -> Void
+    public let onOpenQuickActions: () -> Void
+    public let onCopyOCR: () -> Void
+
+    public init(
+        clip: ClipItem?,
+        onPaste: @escaping (Bool) -> Void,
+        onTogglePin: @escaping () -> Void,
+        onDelete: @escaping () -> Void,
+        onOpenQuickLook: @escaping () -> Void = {},
+        onOpenQuickActions: @escaping () -> Void = {},
+        onCopyOCR: @escaping () -> Void = {}
+    ) {
+        self.clip = clip
+        self.onPaste = onPaste
+        self.onTogglePin = onTogglePin
+        self.onDelete = onDelete
+        self.onOpenQuickLook = onOpenQuickLook
+        self.onOpenQuickActions = onOpenQuickActions
+        self.onCopyOCR = onCopyOCR
+    }
 
     public var body: some View {
         if let clip {
@@ -28,7 +49,7 @@ public struct ClipPreviewPane: View {
                 Text("No Clip Selected")
                     .font(.system(size: 13, weight: .medium))
                     .foregroundColor(MonoTheme.secondaryTextColor(for: colorScheme))
-                Text("Copy text, links, files, or images to see them here.")
+                Text("Copy text, links, colors, code, files, or images to see them here.")
                     .font(.system(size: 11.5))
                     .foregroundColor(MonoTheme.secondaryTextColor(for: colorScheme).opacity(0.8))
             }
@@ -58,13 +79,23 @@ public struct ClipPreviewPane: View {
                         .font(.system(size: 12.5, weight: .semibold))
                         .foregroundColor(MonoTheme.primaryTextColor(for: colorScheme))
 
-                    Text(clip.kind.displayName.uppercased())
+                    Text((clip.languageHint ?? clip.kind.displayName).uppercased())
                         .font(.system(size: 9.5, weight: .bold, design: .monospaced))
                         .foregroundColor(MonoTheme.accentBlue)
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1.5)
                         .background(MonoTheme.accentBlue.opacity(0.12))
                         .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+
+                    if clip.isPinned {
+                        Text(clip.boardName)
+                            .font(.system(size: 9.5, weight: .medium))
+                            .foregroundColor(MonoTheme.secondaryTextColor(for: colorScheme))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
+                            .background(MonoTheme.secondaryFillColor(for: colorScheme))
+                            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                    }
                 }
 
                 HStack(spacing: 6) {
@@ -72,9 +103,14 @@ public struct ClipPreviewPane: View {
                         .font(.system(size: 10.5, design: .monospaced))
                         .foregroundColor(MonoTheme.secondaryTextColor(for: colorScheme))
 
-                    if clip.kind != .image {
-                        Text("·")
+                    Text("·")
+                        .foregroundColor(MonoTheme.secondaryTextColor(for: colorScheme))
+
+                    if clip.kind == .image || clip.kind == .file {
+                        Text(clip.formattedByteSize)
+                            .font(.system(size: 10.5, design: .monospaced))
                             .foregroundColor(MonoTheme.secondaryTextColor(for: colorScheme))
+                    } else {
                         Text("\(clip.charCount) chars · \(clip.wordCount) words")
                             .font(.system(size: 10.5, design: .monospaced))
                             .foregroundColor(MonoTheme.secondaryTextColor(for: colorScheme))
@@ -83,6 +119,21 @@ public struct ClipPreviewPane: View {
             }
 
             Spacer()
+
+            Button(action: onOpenQuickLook) {
+                Image(systemName: "eye")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(MonoTheme.secondaryTextColor(for: colorScheme))
+                    .frame(width: 26, height: 26)
+                    .background(MonoTheme.elevatedCardColor(for: colorScheme))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .stroke(MonoTheme.hairlineBorderColor(for: colorScheme), lineWidth: 1)
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .help("Quick Look (Space)")
 
             Button(action: onTogglePin) {
                 Image(systemName: clip.isPinned ? "pin.fill" : "pin")
@@ -119,18 +170,60 @@ public struct ClipPreviewPane: View {
     @ViewBuilder
     private func contentCard(for clip: ClipItem) -> some View {
         Group {
-            if clip.kind == .image,
-               let filename = clip.imageFilename,
-               let image = StorageEngine.shared.loadThumbnail(for: filename) ?? StorageEngine.shared.loadFullImage(for: filename) {
+            if clip.kind == .color,
+               let hex = clip.colorHex,
+               let nsColor = ContentClassifier.nsColor(fromHex: hex) {
+                VStack(alignment: .leading, spacing: 12) {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color(nsColor: nsColor))
+                        .frame(height: 110)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .stroke(MonoTheme.hairlineBorderColor(for: colorScheme), lineWidth: 1)
+                        )
+                    HStack {
+                        Text(hex)
+                            .font(.system(size: 16, weight: .bold, design: .monospaced))
+                        Spacer()
+                        Text(clip.plainText ?? hex)
+                            .font(.system(size: 12.5, design: .monospaced))
+                            .foregroundColor(MonoTheme.secondaryTextColor(for: colorScheme))
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(14)
+            } else if clip.kind == .image,
+                      let filename = clip.imageFilename,
+                      let image = StorageEngine.shared.loadThumbnail(for: filename) ?? StorageEngine.shared.loadFullImage(for: filename) {
                 VStack(spacing: 8) {
                     Spacer(minLength: 0)
                     Image(nsImage: image)
                         .resizable()
                         .aspectRatio(contentMode: .fit)
-                        .frame(maxWidth: .infinity, maxHeight: 240)
+                        .frame(maxWidth: .infinity, maxHeight: 195)
                         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                     Spacer(minLength: 0)
-                    if let label = clip.plainText {
+                    if let ocr = clip.ocrText, !ocr.isEmpty {
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                Label("OCR Text", systemImage: "text.viewfinder")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundColor(MonoTheme.accentBlue)
+                                Spacer()
+                                Button("Copy Text from Image", action: onCopyOCR)
+                                    .buttonStyle(.plain)
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundColor(MonoTheme.accentBlue)
+                            }
+                            Text(ocr)
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundColor(MonoTheme.secondaryTextColor(for: colorScheme))
+                                .lineLimit(2)
+                        }
+                        .padding(8)
+                        .background(MonoTheme.secondaryFillColor(for: colorScheme))
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    } else if let label = clip.plainText {
                         Text(label)
                             .font(.system(size: 11, design: .monospaced))
                             .foregroundColor(MonoTheme.secondaryTextColor(for: colorScheme))
@@ -144,7 +237,7 @@ public struct ClipPreviewPane: View {
                         .font(.system(
                             size: 12.5,
                             weight: .regular,
-                            design: clip.kind == .link || clip.kind == .file ? .monospaced : .default
+                            design: (clip.kind == .link || clip.kind == .file || clip.kind == .code) ? .monospaced : .default
                         ))
                         .foregroundColor(
                             clip.kind == .link
@@ -188,7 +281,7 @@ public struct ClipPreviewPane: View {
             if clip.kind != .image {
                 Button(action: { onPaste(true) }) {
                     HStack(spacing: 6) {
-                        Text("Plain Text")
+                        Text("Plain")
                             .font(.system(size: 12, weight: .medium))
                         Text("⌘↵")
                             .font(.system(size: 10.5, weight: .medium, design: .monospaced))
@@ -206,6 +299,26 @@ public struct ClipPreviewPane: View {
                 }
                 .buttonStyle(.plain)
             }
+
+            Button(action: onOpenQuickActions) {
+                HStack(spacing: 5) {
+                    Text("Actions")
+                        .font(.system(size: 12, weight: .medium))
+                    Text("⌘K")
+                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                        .foregroundColor(MonoTheme.secondaryTextColor(for: colorScheme))
+                }
+                .foregroundColor(MonoTheme.primaryTextColor(for: colorScheme))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(MonoTheme.elevatedCardColor(for: colorScheme))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .stroke(MonoTheme.hairlineBorderColor(for: colorScheme), lineWidth: 1)
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+            }
+            .buttonStyle(.plain)
 
             Spacer()
 

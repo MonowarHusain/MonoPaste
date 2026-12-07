@@ -1,19 +1,30 @@
 import SwiftUI
 
-/// Native macOS Utilitarian floating clipboard HUD.
+/// Native macOS Utilitarian floating clipboard HUD with vibrancy, Quick Look,
+/// Quick Actions (`⌘K`), Pin Boards, and Paste Stack indicators.
 public struct HUDView: View {
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject public var viewModel: HUDViewModel
+    @ObservedObject private var stackManager: PasteStackManager
     @FocusState private var isSearchFocused: Bool
 
     public init(viewModel: HUDViewModel) {
         self.viewModel = viewModel
+        self.stackManager = viewModel.stackManager
     }
 
     public var body: some View {
         ZStack {
             VStack(spacing: 0) {
                 searchAndFilterHeader
+
+                if viewModel.activeFilter == .pinned {
+                    pinBoardSelectorBar
+                }
+
+                if stackManager.isStackModeActive {
+                    pasteStackBanner
+                }
 
                 if !viewModel.isAccessibilityGranted || viewModel.statusBannerMessage != nil {
                     accessibilityBanner
@@ -23,7 +34,7 @@ public struct HUDView: View {
 
                 HStack(spacing: 0) {
                     clipListPane
-                        .frame(width: 315)
+                        .frame(width: 320)
 
                     Rectangle()
                         .fill(MonoTheme.hairlineBorderColor(for: colorScheme))
@@ -39,6 +50,19 @@ public struct HUDView: View {
                         },
                         onDelete: {
                             viewModel.deleteSelected()
+                        },
+                        onOpenQuickLook: {
+                            if viewModel.selectedClip != nil {
+                                viewModel.isQuickLookPresented = true
+                            }
+                        },
+                        onOpenQuickActions: {
+                            if viewModel.selectedClip != nil {
+                                viewModel.isQuickActionsPresented = true
+                            }
+                        },
+                        onCopyOCR: {
+                            viewModel.runQuickAction(.copyOCRText)
                         }
                     )
                 }
@@ -64,6 +88,19 @@ public struct HUDView: View {
                     },
                     onStripTracking: {
                         viewModel.runQuickAction(.stripURLTracking)
+                    }
+                )
+            }
+
+            if viewModel.isQuickActionsPresented, let clip = viewModel.selectedClip {
+                QuickActionsOverlay(
+                    clip: clip,
+                    actions: viewModel.availableQuickActions(),
+                    onSelectAction: { action in
+                        viewModel.runQuickAction(action)
+                    },
+                    onClose: {
+                        viewModel.isQuickActionsPresented = false
                     }
                 )
             }
@@ -103,13 +140,13 @@ public struct HUDView: View {
     // MARK: - Header (Search + Filter Tabs)
 
     private var searchAndFilterHeader: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 9) {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 13.5, weight: .medium))
                     .foregroundColor(MonoTheme.accentBlue)
 
-                TextField("Search clipboard history…", text: $viewModel.searchQuery)
+                TextField("Search text, code, colors, or OCR image text…", text: $viewModel.searchQuery)
                     .textFieldStyle(.plain)
                     .font(.system(size: 14, weight: .regular))
                     .foregroundColor(MonoTheme.primaryTextColor(for: colorScheme))
@@ -148,52 +185,113 @@ public struct HUDView: View {
             )
             .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
 
-            HStack(spacing: 6) {
-                ForEach(Array(ClipFilter.allCases.enumerated()), id: \.element.id) { idx, filter in
-                    let active = viewModel.activeFilter == filter
-                    Button {
-                        viewModel.activeFilter = filter
-                    } label: {
-                        HStack(spacing: 4) {
-                            Text(filter.rawValue)
-                                .font(.system(size: 11.5, weight: active ? .semibold : .medium))
-                            Text("⌘\(idx + 1)")
-                                .font(.system(size: 9.5, weight: .medium, design: .monospaced))
-                                .opacity(active ? 0.85 : 0.55)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(Array(ClipFilter.allCases.enumerated()), id: \.element.id) { idx, filter in
+                        let active = viewModel.activeFilter == filter
+                        Button {
+                            viewModel.activeFilter = filter
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text(filter.rawValue)
+                                    .font(.system(size: 11.5, weight: active ? .semibold : .medium))
+                                Text("⌘\(idx + 1)")
+                                    .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                                    .opacity(active ? 0.85 : 0.55)
+                            }
+                            .foregroundColor(
+                                active
+                                    ? .white
+                                    : MonoTheme.secondaryTextColor(for: colorScheme)
+                            )
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4.5)
+                            .background(
+                                active
+                                    ? MonoTheme.accentBlue
+                                    : MonoTheme.elevatedCardColor(for: colorScheme)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .stroke(
+                                        active
+                                            ? MonoTheme.accentBlue
+                                            : MonoTheme.hairlineBorderColor(for: colorScheme),
+                                        lineWidth: 1
+                                    )
+                            )
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                         }
-                        .foregroundColor(
-                            active
-                                ? .white
-                                : MonoTheme.secondaryTextColor(for: colorScheme)
-                        )
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4.5)
-                        .background(
-                            active
-                                ? MonoTheme.accentBlue
-                                : MonoTheme.elevatedCardColor(for: colorScheme)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .stroke(
-                                    active
-                                        ? MonoTheme.accentBlue
-                                        : MonoTheme.hairlineBorderColor(for: colorScheme),
-                                    lineWidth: 1
-                                )
-                        )
-                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                 }
-
-                Spacer()
-
-                KeycapBadge("Tab", label: "Cycle")
             }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
+    }
+
+    // MARK: - Pin Boards Bar
+
+    private var pinBoardSelectorBar: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "square.grid.2x2")
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundColor(MonoTheme.accentBlue)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 5) {
+                    ForEach(viewModel.pinBoardTabs, id: \.self) { board in
+                        let active = viewModel.selectedPinBoard == board
+                        Button {
+                            viewModel.selectedPinBoard = board
+                        } label: {
+                            Text(board)
+                                .font(.system(size: 11, weight: active ? .semibold : .medium))
+                                .foregroundColor(active ? MonoTheme.accentBlue : MonoTheme.secondaryTextColor(for: colorScheme))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(active ? MonoTheme.accentBlue.opacity(0.14) : Color.clear)
+                                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            Spacer()
+
+            KeycapBadge("⌘[ ]")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 5)
+        .background(MonoTheme.secondaryFillColor(for: colorScheme))
+    }
+
+    // MARK: - Paste Stack Banner
+
+    private var pasteStackBanner: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "square.stack.3d.up.fill")
+                .font(.system(size: 13))
+                .foregroundColor(MonoTheme.accentBlue)
+
+            Text("Paste Stack Active · \(stackManager.queue.count) queued (Press ⌥V or ⌃V to paste FIFO)")
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundColor(MonoTheme.primaryTextColor(for: colorScheme))
+
+            Spacer()
+
+            Button("Clear") {
+                stackManager.stopStackMode()
+            }
+            .buttonStyle(.plain)
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundColor(MonoTheme.accentBlue)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(MonoTheme.accentBlue.opacity(colorScheme == .dark ? 0.16 : 0.10))
     }
 
     // MARK: - Accessibility Banner
@@ -252,11 +350,20 @@ public struct HUDView: View {
                                 ClipRowView(
                                     clip: clip,
                                     isSelected: clip.id == viewModel.selectedClip?.id,
+                                    stackPosition: stackManager.queuePosition(for: clip.id),
+                                    quickActions: QuickActionsEngine.availableActions(
+                                        for: clip,
+                                        boards: viewModel.pinBoardTabs
+                                    ),
                                     onSelect: {
                                         viewModel.selectedClipID = clip.id
                                     },
                                     onPaste: {
                                         viewModel.paste(clip, plainTextOnly: false)
+                                    },
+                                    onQuickAction: { action in
+                                        viewModel.selectedClipID = clip.id
+                                        viewModel.runQuickAction(action)
                                     }
                                 )
                                 .id(clip.id)
@@ -278,14 +385,20 @@ public struct HUDView: View {
     // MARK: - Footer
 
     private var footerShortcutBar: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
             KeycapBadge("↑↓", label: "Select")
             KeycapBadge("↵", label: "Paste")
-            KeycapBadge("⌘↵", label: "Plain")
+            KeycapBadge("⌘K", label: "Actions")
+            KeycapBadge("Space", label: "Look")
             KeycapBadge("⌘P", label: "Pin")
-            KeycapBadge("⌘⌫", label: "Delete")
             Spacer()
-            KeycapBadge("Esc", label: "Close")
+            if let toast = viewModel.toastMessage {
+                Text(toast)
+                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                    .foregroundColor(MonoTheme.accentBlue)
+            } else {
+                KeycapBadge("Esc", label: "Close")
+            }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
