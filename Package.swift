@@ -22,6 +22,11 @@ let package = Package(
                 .linkedFramework("ServiceManagement"),
                 .linkedFramework("CryptoKit")
             ]
+        ),
+        .testTarget(
+            name: "MonoPasteTests",
+            dependencies: ["MonoPaste"],
+            path: "Tests/MonoPasteTests"
         )
     ]
 )
