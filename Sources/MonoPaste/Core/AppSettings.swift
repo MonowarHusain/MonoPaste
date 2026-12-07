@@ -13,6 +13,13 @@ public final class AppSettings: ObservableObject {
         "org.keepassxc.keepassxc"
     ]
 
+    public static let defaultPinBoards: [String] = [
+        "General",
+        "Code",
+        "Prompts",
+        "Links"
+    ]
+
     public static let allowedHistoryLimits: [Int] = [50, 100, 200, 500]
 
     private enum Keys {
@@ -21,6 +28,10 @@ public final class AppSettings: ObservableObject {
         static let soundFeedbackEnabled = "soundFeedbackEnabled"
         static let filterConcealedTypes = "filterConcealedTypes"
         static let ignoredBundleIDs = "ignoredBundleIDs"
+        static let pinBoards = "pinBoards"
+        static let hasCompletedOnboarding = "hasCompletedOnboarding"
+        static let weeklyUpdateCheckEnabled = "weeklyUpdateCheckEnabled"
+        static let lastUpdateCheckTimestamp = "lastUpdateCheckTimestamp"
     }
 
     private let defaults: UserDefaults
@@ -55,6 +66,24 @@ public final class AppSettings: ObservableObject {
         }
     }
 
+    @Published public var pinBoards: [String] {
+        didSet {
+            defaults.set(pinBoards, forKey: Keys.pinBoards)
+        }
+    }
+
+    @Published public var hasCompletedOnboarding: Bool {
+        didSet {
+            defaults.set(hasCompletedOnboarding, forKey: Keys.hasCompletedOnboarding)
+        }
+    }
+
+    @Published public var weeklyUpdateCheckEnabled: Bool {
+        didSet {
+            defaults.set(weeklyUpdateCheckEnabled, forKey: Keys.weeklyUpdateCheckEnabled)
+        }
+    }
+
     @Published public var launchAtLogin: Bool = false
 
     public init(defaults: UserDefaults = .standard) {
@@ -81,6 +110,20 @@ public final class AppSettings: ObservableObject {
             self.ignoredBundleIDs = storedBundles
         } else {
             self.ignoredBundleIDs = Self.defaultIgnoredBundleIDs
+        }
+
+        if let storedBoards = defaults.stringArray(forKey: Keys.pinBoards), !storedBoards.isEmpty {
+            self.pinBoards = storedBoards
+        } else {
+            self.pinBoards = Self.defaultPinBoards
+        }
+
+        self.hasCompletedOnboarding = defaults.bool(forKey: Keys.hasCompletedOnboarding)
+
+        if defaults.object(forKey: Keys.weeklyUpdateCheckEnabled) != nil {
+            self.weeklyUpdateCheckEnabled = defaults.bool(forKey: Keys.weeklyUpdateCheckEnabled)
+        } else {
+            self.weeklyUpdateCheckEnabled = true
         }
 
         if #available(macOS 13.0, *) {
@@ -117,5 +160,40 @@ public final class AppSettings: ObservableObject {
 
     public func resetIgnoredBundleIDs() {
         ignoredBundleIDs = Self.defaultIgnoredBundleIDs
+    }
+
+    // MARK: - Pin Boards Management
+
+    public func addPinBoard(_ rawName: String) {
+        let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != "All Pinned" else { return }
+        if !pinBoards.contains(where: { $0.caseInsensitiveCompare(trimmed) == .orderedSame }) {
+            pinBoards.append(trimmed)
+        }
+    }
+
+    public func renamePinBoard(from oldName: String, to rawNewName: String, storage: StorageEngine = .shared) {
+        let newName = rawNewName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !newName.isEmpty, newName != "All Pinned", oldName != "General" else { return }
+        guard let index = pinBoards.firstIndex(of: oldName) else { return }
+        guard !pinBoards.contains(where: { $0.caseInsensitiveCompare(newName) == .orderedSame }) else { return }
+        pinBoards[index] = newName
+        storage.renameBoard(from: oldName, to: newName)
+    }
+
+    public func removePinBoard(_ name: String, storage: StorageEngine = .shared) {
+        guard name != "General" else { return }
+        storage.renameBoard(from: name, to: "General")
+        pinBoards.removeAll { $0 == name }
+    }
+
+    public var lastUpdateCheckDate: Date? {
+        get {
+            let ts = defaults.double(forKey: Keys.lastUpdateCheckTimestamp)
+            return ts > 0 ? Date(timeIntervalSince1970: ts) : nil
+        }
+        set {
+            defaults.set(newValue?.timeIntervalSince1970 ?? 0, forKey: Keys.lastUpdateCheckTimestamp)
+        }
     }
 }
