@@ -1,5 +1,8 @@
 import AppKit
 
-// Entry point placeholder; AppDelegate is wired in subsequent commits.
-let app = NSApplication.shared
-_ = app
+MainActor.assumeIsolated {
+    let app = NSApplication.shared
+    let delegate = AppDelegate()
+    app.delegate = delegate
+    app.run()
+}
