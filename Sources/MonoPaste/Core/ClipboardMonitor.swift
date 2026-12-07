@@ -33,6 +33,8 @@ public final class AppIconCache {
 /// Polls `NSPasteboard.general.changeCount` on a 0.4s timer with zero idle overhead
 /// and enforces strict password-manager & concealed-type privacy filtering.
 public final class ClipboardMonitor: ObservableObject {
+    public static let shared = ClipboardMonitor()
+
     public static let concealedPasteboardTypeIdentifiers: Set<String> = [
         "org.nspasteboard.TransientType",
         "org.nspasteboard.ConcealedType",
