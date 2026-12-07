@@ -30,7 +30,7 @@ public final class HUDPanelController: NSObject {
         let resolvedVM = viewModel ?? HUDViewModel()
         self.viewModel = resolvedVM
         self.rootViewFactory = rootViewFactory ?? { vm in
-            AnyView(HUDDefaultShellView(viewModel: vm))
+            AnyView(HUDView(viewModel: vm))
         }
         super.init()
         self.viewModel.onDismissRequested = { [weak self] in
@@ -246,17 +246,3 @@ public final class HUDPanelController: NSObject {
     }
 }
 
-/// Minimal fallback view replaced by `HUDView` in the UI layer.
-private struct HUDDefaultShellView: View {
-    @ObservedObject var viewModel: HUDViewModel
-
-    var body: some View {
-        VStack {
-            Text("MonoPaste (\(viewModel.clips.count) clips)")
-                .font(.headline)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.ultraThickMaterial)
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-    }
-}
