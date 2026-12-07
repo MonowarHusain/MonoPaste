@@ -9,15 +9,17 @@ public final class FloatingHUDPanel: NSPanel {
     public override var canBecomeMain: Bool { false }
 }
 
-/// Manages the lifecycle, smart cursor-aware screen positioning, outside-click dismissal,
-/// and global/local keyboard navigation of the MonoPaste floating HUD.
+/// Manages the lifecycle, native `NSVisualEffectView` vibrancy, smart cursor-aware
+/// screen positioning, outside-click dismissal, and keyboard navigation of the HUD.
 @MainActor
 public final class HUDPanelController: NSObject {
-    public static let panelSize = NSSize(width: 740, height: 480)
+    public static let panelSize = NSSize(width: 780, height: 500)
 
     public let viewModel: HUDViewModel
 
     private var panel: FloatingHUDPanel?
+    private var vibrancyView: NSVisualEffectView?
+    private var hostingController: NSHostingController<AnyView>?
     private var globalMouseMonitor: Any?
     private var localKeyMonitor: Any?
     private var previousApplication: NSRunningApplication?
@@ -44,8 +46,8 @@ public final class HUDPanelController: NSObject {
 
     public func setRootViewFactory(_ factory: @escaping (HUDViewModel) -> AnyView) {
         self.rootViewFactory = factory
-        if let panel {
-            panel.contentViewController = NSHostingController(rootView: factory(viewModel))
+        if let hostingController {
+            hostingController.rootView = factory(viewModel)
         }
     }
 
@@ -76,6 +78,8 @@ public final class HUDPanelController: NSObject {
 
     public func hide() {
         removeMonitors()
+        viewModel.isQuickLookPresented = false
+        viewModel.isQuickActionsPresented = false
         panel?.orderOut(nil)
 
         if let prev = previousApplication,
@@ -85,7 +89,7 @@ public final class HUDPanelController: NSObject {
         }
     }
 
-    // MARK: - Panel Creation & Positioning
+    // MARK: - Panel Creation & Native Vibrancy
 
     private func ensurePanel() -> FloatingHUDPanel {
         if let existing = panel {
@@ -109,11 +113,33 @@ public final class HUDPanelController: NSObject {
         created.isMovableByWindowBackground = false
         created.animationBehavior = .utilityWindow
 
+        let effectView = NSVisualEffectView(frame: NSRect(origin: .zero, size: Self.panelSize))
+        effectView.autoresizingMask = [.width, .height]
+        effectView.material = .hudWindow
+        effectView.blendingMode = .behindWindow
+        effectView.state = .active
+        effectView.wantsLayer = true
+        effectView.layer?.cornerRadius = 16
+        effectView.layer?.cornerCurve = .continuous
+        effectView.layer?.masksToBounds = true
+
         let hosting = NSHostingController(rootView: rootViewFactory(viewModel))
+        hosting.view.translatesAutoresizingMaskIntoConstraints = false
         hosting.view.wantsLayer = true
         hosting.view.layer?.backgroundColor = NSColor.clear.cgColor
-        created.contentViewController = hosting
 
+        effectView.addSubview(hosting.view)
+        NSLayoutConstraint.activate([
+            hosting.view.leadingAnchor.constraint(equalTo: effectView.leadingAnchor),
+            hosting.view.trailingAnchor.constraint(equalTo: effectView.trailingAnchor),
+            hosting.view.topAnchor.constraint(equalTo: effectView.topAnchor),
+            hosting.view.bottomAnchor.constraint(equalTo: effectView.bottomAnchor)
+        ])
+
+        created.contentView = effectView
+
+        self.vibrancyView = effectView
+        self.hostingController = hosting
         self.panel = created
         return created
     }
@@ -131,7 +157,6 @@ public final class HUDPanelController: NSObject {
         let visible = screen.visibleFrame
         let margin: CGFloat = 16
 
-        // Anchor horizontally centered near cursor, vertically slightly below cursor
         var originX = mouseLocation.x - (size.width * 0.5)
         var originY = mouseLocation.y - size.height + 36
 
@@ -177,14 +202,36 @@ public final class HUDPanelController: NSObject {
         }
     }
 
+    private var isSearchFieldFocused: Bool {
+        panel?.firstResponder is NSTextView
+    }
+
     private func handleLocalKeyDown(_ event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         let keyCode = Int(event.keyCode)
 
-        // Escape
+        // Escape closes Quick Actions / Quick Look first before dismissing HUD
         if keyCode == kVK_Escape {
+            if viewModel.isQuickActionsPresented {
+                viewModel.isQuickActionsPresented = false
+                return true
+            }
+            if viewModel.isQuickLookPresented {
+                viewModel.isQuickLookPresented = false
+                return true
+            }
             hide()
             return true
+        }
+
+        // Spacebar Quick Look when search field is unfocused (or when Quick Look is already open)
+        if keyCode == kVK_Space && flags.isEmpty {
+            if viewModel.isQuickLookPresented || !isSearchFieldFocused {
+                if viewModel.selectedClip != nil {
+                    viewModel.isQuickLookPresented.toggle()
+                    return true
+                }
+            }
         }
 
         // Up / Down arrows
@@ -218,23 +265,24 @@ public final class HUDPanelController: NSObject {
 
             if let chars = event.charactersIgnoringModifiers?.lowercased() {
                 switch chars {
+                case "k":
+                    if viewModel.selectedClip != nil {
+                        viewModel.isQuickActionsPresented.toggle()
+                    }
+                    return true
                 case "p":
                     viewModel.togglePinSelected()
                     return true
-                case "1":
-                    viewModel.selectFilter(at: 0)
+                case "[":
+                    viewModel.cyclePinBoard(forward: false)
                     return true
-                case "2":
-                    viewModel.selectFilter(at: 1)
+                case "]":
+                    viewModel.cyclePinBoard(forward: true)
                     return true
-                case "3":
-                    viewModel.selectFilter(at: 2)
-                    return true
-                case "4":
-                    viewModel.selectFilter(at: 3)
-                    return true
-                case "5":
-                    viewModel.selectFilter(at: 4)
+                case "1", "2", "3", "4", "5", "6", "7":
+                    if let num = Int(chars) {
+                        viewModel.selectFilter(at: num - 1)
+                    }
                     return true
                 default:
                     break
@@ -245,4 +293,3 @@ public final class HUDPanelController: NSObject {
         return false
     }
 }
-

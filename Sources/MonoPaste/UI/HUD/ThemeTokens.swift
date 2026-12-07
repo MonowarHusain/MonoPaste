@@ -7,8 +7,14 @@ public enum MonoTheme {
 
     public static func surfaceColor(for scheme: ColorScheme) -> Color {
         scheme == .dark
-            ? Color(red: 0x0B / 255.0, green: 0x0B / 255.0, blue: 0x0D / 255.0) // #0B0B0D
-            : Color(red: 0xFB / 255.0, green: 0xFB / 255.0, blue: 0xFD / 255.0) // #FBFBFD
+            ? Color(red: 0x0B / 255.0, green: 0x0B / 255.0, blue: 0x0D / 255.0).opacity(0.76) // #0B0B0D vibrancy tint
+            : Color(red: 0xFB / 255.0, green: 0xFB / 255.0, blue: 0xFD / 255.0).opacity(0.80) // #FBFBFD vibrancy tint
+    }
+
+    public static func innerHighlightColor(for scheme: ColorScheme) -> Color {
+        scheme == .dark
+            ? Color.white.opacity(0.14)
+            : Color.white.opacity(0.65)
     }
 
     public static func elevatedCardColor(for scheme: ColorScheme) -> Color {

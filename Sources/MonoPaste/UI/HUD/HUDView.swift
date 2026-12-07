@@ -50,10 +50,15 @@ public struct HUDView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(MonoTheme.surfaceColor(for: colorScheme))
         .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .stroke(MonoTheme.hairlineBorderColor(for: colorScheme), lineWidth: 1)
         )
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 15.5, style: .continuous)
+                .stroke(MonoTheme.innerHighlightColor(for: colorScheme), lineWidth: 0.5)
+                .padding(0.5)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .onAppear {
             focusSearchFieldSoon()
         }
