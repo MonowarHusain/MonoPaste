@@ -207,14 +207,16 @@ public final class ClipboardMonitor: ObservableObject {
         // 4. Images (PNG / TIFF -> PNG)
         if let pngData = extractPNGData(from: pasteboard) {
             let rep = NSBitmapImageRep(data: pngData)
-            storage.saveImageClip(
+            if let savedImage = storage.saveImageClip(
                 pngData: pngData,
                 pixelWidth: rep?.pixelsWide,
                 pixelHeight: rep?.pixelsHigh,
                 sourceBundleID: bundleID,
                 sourceAppName: appName,
                 maxUnpinnedCount: maxLimit
-            )
+            ), savedImage.ocrText == nil {
+                OCREngine.shared.processClip(savedImage, storage: storage)
+            }
             return
         }
 
