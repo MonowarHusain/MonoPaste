@@ -1,17 +1,24 @@
 import Carbon.HIToolbox
 import Foundation
 
-/// Registers and handles the system-wide `Option + V` shortcut via Carbon `RegisterEventHotKey`.
-/// Works across all applications and full-screen Spaces without requiring Input Monitoring permission.
+/// Registers and handles system-wide Carbon shortcuts (`Option + V`, `Option + Shift + V`,
+/// and temporary `Control + V` while Paste Stack mode is active) without Input Monitoring permission.
 public final class HotkeyManager {
     public static let shared = HotkeyManager()
 
     public var onHotKeyPressed: (() -> Void)?
+    public var onStackTogglePressed: (() -> Void)?
+    public var onStackPastePressed: (() -> Void)?
 
-    private var hotKeyRef: EventHotKeyRef?
+    private var mainHotKeyRef: EventHotKeyRef?
+    private var stackToggleHotKeyRef: EventHotKeyRef?
+    private var stackPasteHotKeyRef: EventHotKeyRef?
     private var eventHandlerRef: EventHandlerRef?
+
     private let hotKeySignature: OSType = 0x4D4E5054 // 'MNPT'
-    private let hotKeyIDValue: UInt32 = 1
+    private let mainHotKeyID: UInt32 = 1
+    private let stackToggleHotKeyID: UInt32 = 2
+    private let stackPasteHotKeyID: UInt32 = 3
 
     public init() {}
 
@@ -43,29 +50,70 @@ public final class HotkeyManager {
             return false
         }
 
-        let hotKeyID = EventHotKeyID(signature: hotKeySignature, id: hotKeyIDValue)
-        let registerStatus = RegisterEventHotKey(
+        let mainStatus = RegisterEventHotKey(
             UInt32(kVK_ANSI_V),
             UInt32(optionKey),
-            hotKeyID,
+            EventHotKeyID(signature: hotKeySignature, id: mainHotKeyID),
             GetApplicationEventTarget(),
             0,
-            &hotKeyRef
+            &mainHotKeyRef
         )
 
-        if registerStatus != noErr {
-            NSLog("MonoPaste failed to register Option+V hotkey: %d", registerStatus)
+        if mainStatus != noErr {
+            NSLog("MonoPaste failed to register Option+V hotkey: %d", mainStatus)
             unregister()
             return false
+        }
+
+        // Option + Shift + V -> Toggle Paste Stack Mode
+        let stackToggleStatus = RegisterEventHotKey(
+            UInt32(kVK_ANSI_V),
+            UInt32(optionKey | shiftKey),
+            EventHotKeyID(signature: hotKeySignature, id: stackToggleHotKeyID),
+            GetApplicationEventTarget(),
+            0,
+            &stackToggleHotKeyRef
+        )
+        if stackToggleStatus != noErr {
+            NSLog("MonoPaste failed to register Option+Shift+V hotkey: %d", stackToggleStatus)
         }
 
         return true
     }
 
+    /// Registers `Control + V` dynamically only while Paste Stack mode is active.
+    public func setStackPasteControlVEnabled(_ enabled: Bool) {
+        if enabled {
+            guard stackPasteHotKeyRef == nil, eventHandlerRef != nil else { return }
+            let status = RegisterEventHotKey(
+                UInt32(kVK_ANSI_V),
+                UInt32(controlKey),
+                EventHotKeyID(signature: hotKeySignature, id: stackPasteHotKeyID),
+                GetApplicationEventTarget(),
+                0,
+                &stackPasteHotKeyRef
+            )
+            if status != noErr {
+                NSLog("MonoPaste failed to register Control+V stack hotkey: %d", status)
+            }
+        } else if let ref = stackPasteHotKeyRef {
+            UnregisterEventHotKey(ref)
+            stackPasteHotKeyRef = nil
+        }
+    }
+
     public func unregister() {
-        if let hotKeyRef {
-            UnregisterEventHotKey(hotKeyRef)
-            self.hotKeyRef = nil
+        if let mainHotKeyRef {
+            UnregisterEventHotKey(mainHotKeyRef)
+            self.mainHotKeyRef = nil
+        }
+        if let stackToggleHotKeyRef {
+            UnregisterEventHotKey(stackToggleHotKeyRef)
+            self.stackToggleHotKeyRef = nil
+        }
+        if let stackPasteHotKeyRef {
+            UnregisterEventHotKey(stackPasteHotKeyRef)
+            self.stackPasteHotKeyRef = nil
         }
         if let eventHandlerRef {
             RemoveEventHandler(eventHandlerRef)
@@ -86,16 +134,29 @@ public final class HotkeyManager {
             &receivedID
         )
 
-        guard status == noErr,
-              receivedID.signature == hotKeySignature,
-              receivedID.id == hotKeyIDValue else {
+        guard status == noErr, receivedID.signature == hotKeySignature else {
             return OSStatus(eventNotHandledErr)
         }
 
-        DispatchQueue.main.async { [weak self] in
-            self?.onHotKeyPressed?()
+        switch receivedID.id {
+        case mainHotKeyID:
+            DispatchQueue.main.async { [weak self] in
+                self?.onHotKeyPressed?()
+            }
+            return noErr
+        case stackToggleHotKeyID:
+            DispatchQueue.main.async { [weak self] in
+                self?.onStackTogglePressed?()
+            }
+            return noErr
+        case stackPasteHotKeyID:
+            DispatchQueue.main.async { [weak self] in
+                self?.onStackPastePressed?()
+            }
+            return noErr
+        default:
+            return OSStatus(eventNotHandledErr)
         }
-        return noErr
     }
 
     private static let carbonEventCallback: EventHandlerUPP = { _, event, userData in

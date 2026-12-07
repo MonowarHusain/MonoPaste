@@ -49,6 +49,7 @@ public final class ClipboardMonitor: ObservableObject {
     private let storage: StorageEngine
     private let settings: AppSettings
     private let iconCache: AppIconCache
+    private let stackManager: PasteStackManager
 
     private var timer: Timer?
     private var lastObservedChangeCount: Int
@@ -58,12 +59,14 @@ public final class ClipboardMonitor: ObservableObject {
         pasteboard: NSPasteboard = .general,
         storage: StorageEngine = .shared,
         settings: AppSettings = .shared,
-        iconCache: AppIconCache = .shared
+        iconCache: AppIconCache = .shared,
+        stackManager: PasteStackManager = .shared
     ) {
         self.pasteboard = pasteboard
         self.storage = storage
         self.settings = settings
         self.iconCache = iconCache
+        self.stackManager = stackManager
         self.lastObservedChangeCount = pasteboard.changeCount
     }
 
@@ -188,14 +191,16 @@ public final class ClipboardMonitor: ObservableObject {
                 return sum + size
             }
             if !joinedPaths.isEmpty {
-                storage.saveTextClip(
+                if let saved = storage.saveTextClip(
                     kind: .file,
                     plainText: joinedPaths,
                     sourceBundleID: bundleID,
                     sourceAppName: appName,
                     byteSize: totalBytes,
                     maxUnpinnedCount: maxLimit
-                )
+                ) {
+                    stackManager.enqueue(saved)
+                }
             }
             return
         }
@@ -210,8 +215,11 @@ public final class ClipboardMonitor: ObservableObject {
                 sourceBundleID: bundleID,
                 sourceAppName: appName,
                 maxUnpinnedCount: maxLimit
-            ), savedImage.ocrText == nil {
-                OCREngine.shared.processClip(savedImage, storage: storage)
+            ) {
+                stackManager.enqueue(savedImage)
+                if savedImage.ocrText == nil {
+                    OCREngine.shared.processClip(savedImage, storage: storage)
+                }
             }
             return
         }
@@ -220,7 +228,7 @@ public final class ClipboardMonitor: ObservableObject {
         if let text = pasteboard.string(forType: .string) ?? pasteboard.string(forType: .URL),
            !text.isEmpty {
             let classification = ContentClassifier.classify(text)
-            storage.saveTextClip(
+            if let savedText = storage.saveTextClip(
                 kind: classification.kind,
                 plainText: text,
                 sourceBundleID: bundleID,
@@ -229,7 +237,9 @@ public final class ClipboardMonitor: ObservableObject {
                 colorHex: classification.colorHex,
                 byteSize: text.utf8.count,
                 maxUnpinnedCount: maxLimit
-            )
+            ) {
+                stackManager.enqueue(savedText)
+            }
         }
     }
 
