@@ -3,8 +3,9 @@ import AppKit
 import CoreGraphics
 import Foundation
 
-// Generates a 1024x1024 minimalist utilitarian macOS squircle clipboard icon
-// in #0B0B0D (dark obsidian) and #007AFF (System Blue), then compiles AppIcon.icns.
+// Generates a multi-layer depth-shaded 1024x1024 macOS squircle icon with subtle
+// top rim highlight, minimalist clipboard glyph, and #007AFF System Blue accent,
+// then compiles Resources/AppIcon.icns via iconutil.
 
 let fileManager = FileManager.default
 let currentDir = URL(fileURLWithPath: fileManager.currentDirectoryPath)
@@ -35,72 +36,129 @@ func renderIconPNG(pixelSize: Int) -> Data? {
     NSGraphicsContext.current = nsContext
     let ctx = nsContext.cgContext
 
-    // Flip/scale to a normalized 1024x1024 coordinate space
     let scale = size / 1024.0
     ctx.scaleBy(x: scale, y: scale)
 
-    // macOS standard icon safe inset (~100px on 1024 canvas)
+    // macOS standard icon safe inset (~84px margin on 1024x1024 canvas)
     let iconRect = CGRect(x: 84, y: 84, width: 856, height: 856)
     let cornerRadius: CGFloat = 192
-
-    // Background squircle (#0B0B0D)
     let squirclePath = CGPath(
         roundedRect: iconRect,
         cornerWidth: cornerRadius,
         cornerHeight: cornerRadius,
         transform: nil
     )
-    ctx.setFillColor(red: 0x0B / 255.0, green: 0x0B / 255.0, blue: 0x0D / 255.0, alpha: 1.0)
-    ctx.addPath(squirclePath)
-    ctx.fillPath()
 
-    // Subtle 1px-equivalent hairline border
-    ctx.setStrokeColor(red: 1, green: 1, blue: 1, alpha: 0.14)
+    // Layer 1: Multi-stop obsidian depth gradient
+    ctx.saveGState()
+    ctx.addPath(squirclePath)
+    ctx.clip()
+
+    let colorSpace = CGColorSpaceCreateDeviceRGB()
+    let bgColors = [
+        CGColor(red: 0x1A / 255.0, green: 0x1A / 255.0, blue: 0x20 / 255.0, alpha: 1.0),
+        CGColor(red: 0x0B / 255.0, green: 0x0B / 255.0, blue: 0x0D / 255.0, alpha: 1.0)
+    ] as CFArray
+    if let bgGradient = CGGradient(colorsSpace: colorSpace, colors: bgColors, locations: [0.0, 1.0]) {
+        ctx.drawLinearGradient(
+            bgGradient,
+            start: CGPoint(x: 512, y: 940),
+            end: CGPoint(x: 512, y: 84),
+            options: []
+        )
+    }
+
+    // Layer 2: Subtle top ambient radial glow
+    let glowColors = [
+        CGColor(red: 0.0, green: 0x7A / 255.0, blue: 1.0, alpha: 0.16),
+        CGColor(red: 0.0, green: 0x7A / 255.0, blue: 1.0, alpha: 0.0)
+    ] as CFArray
+    if let glow = CGGradient(colorsSpace: colorSpace, colors: glowColors, locations: [0.0, 1.0]) {
+        ctx.drawRadialGradient(
+            glow,
+            startCenter: CGPoint(x: 512, y: 840),
+            startRadius: 20,
+            endCenter: CGPoint(x: 512, y: 740),
+            endRadius: 520,
+            options: []
+        )
+    }
+    ctx.restoreGState()
+
+    // Layer 3: Outer hairline border + top specular rim highlight
+    ctx.setStrokeColor(red: 1, green: 1, blue: 1, alpha: 0.15)
     ctx.setLineWidth(6)
     ctx.addPath(squirclePath)
     ctx.strokePath()
 
-    // Clipboard body (#141417 with crisp white stroke)
-    let boardRect = CGRect(x: 276, y: 210, width: 472, height: 560)
-    let boardPath = CGPath(roundedRect: boardRect, cornerWidth: 68, cornerHeight: 68, transform: nil)
-    ctx.setFillColor(red: 0x14 / 255.0, green: 0x14 / 255.0, blue: 0x17 / 255.0, alpha: 1.0)
+    ctx.saveGState()
+    let innerRimRect = iconRect.insetBy(dx: 4, dy: 4)
+    let innerRimPath = CGPath(roundedRect: innerRimRect, cornerWidth: cornerRadius - 4, cornerHeight: cornerRadius - 4, transform: nil)
+    ctx.addPath(innerRimPath)
+    ctx.setStrokeColor(red: 1, green: 1, blue: 1, alpha: 0.24)
+    ctx.setLineWidth(4)
+    ctx.clip(to: CGRect(x: 84, y: 760, width: 856, height: 185))
+    ctx.addPath(innerRimPath)
+    ctx.strokePath()
+    ctx.restoreGState()
+
+    // Layer 4: Elevated Clipboard Card
+    let boardRect = CGRect(x: 274, y: 204, width: 476, height: 564)
+    let boardPath = CGPath(roundedRect: boardRect, cornerWidth: 70, cornerHeight: 70, transform: nil)
+    ctx.saveGState()
+    ctx.setShadow(offset: CGSize(width: 0, height: -14), blur: 28, color: CGColor(gray: 0, alpha: 0.55))
+    ctx.setFillColor(red: 0x16 / 255.0, green: 0x16 / 255.0, blue: 0x1B / 255.0, alpha: 1.0)
     ctx.addPath(boardPath)
     ctx.fillPath()
+    ctx.restoreGState()
 
     ctx.setStrokeColor(red: 1, green: 1, blue: 1, alpha: 0.90)
-    ctx.setLineWidth(28)
+    ctx.setLineWidth(26)
     ctx.addPath(boardPath)
     ctx.strokePath()
 
-    // Top clip clasp in macOS System Blue (#007AFF)
-    let claspRect = CGRect(x: 392, y: 726, width: 240, height: 96)
+    // Layer 5: Top System Blue Clasp (#007AFF) with subtle top shine
+    let claspRect = CGRect(x: 392, y: 722, width: 240, height: 96)
     let claspPath = CGPath(roundedRect: claspRect, cornerWidth: 36, cornerHeight: 36, transform: nil)
-    ctx.setFillColor(red: 0.0, green: 0x7A / 255.0, blue: 1.0, alpha: 1.0)
+    ctx.saveGState()
     ctx.addPath(claspPath)
-    ctx.fillPath()
+    ctx.clip()
+    let claspColors = [
+        CGColor(red: 0.16, green: 0.58, blue: 1.0, alpha: 1.0),
+        CGColor(red: 0.0, green: 0x7A / 255.0, blue: 1.0, alpha: 1.0)
+    ] as CFArray
+    if let claspGrad = CGGradient(colorsSpace: colorSpace, colors: claspColors, locations: [0.0, 1.0]) {
+        ctx.drawLinearGradient(
+            claspGrad,
+            start: CGPoint(x: 512, y: 818),
+            end: CGPoint(x: 512, y: 722),
+            options: []
+        )
+    }
+    ctx.restoreGState()
 
-    // Minimalist clip lines (top bar in System Blue, lower bars in crisp gray)
+    // Layer 6: Minimalist Content Lines
     ctx.setLineCap(.round)
 
-    // Line 1 (Active selection accent)
+    // Active selection line in System Blue
     ctx.setStrokeColor(red: 0.0, green: 0x7A / 255.0, blue: 1.0, alpha: 1.0)
-    ctx.setLineWidth(36)
-    ctx.move(to: CGPoint(x: 368, y: 590))
-    ctx.addLine(to: CGPoint(x: 656, y: 590))
+    ctx.setLineWidth(38)
+    ctx.move(to: CGPoint(x: 368, y: 586))
+    ctx.addLine(to: CGPoint(x: 656, y: 586))
     ctx.strokePath()
 
     // Line 2
-    ctx.setStrokeColor(red: 1, green: 1, blue: 1, alpha: 0.72)
+    ctx.setStrokeColor(red: 1, green: 1, blue: 1, alpha: 0.78)
     ctx.setLineWidth(32)
-    ctx.move(to: CGPoint(x: 368, y: 472))
-    ctx.addLine(to: CGPoint(x: 596, y: 472))
+    ctx.move(to: CGPoint(x: 368, y: 468))
+    ctx.addLine(to: CGPoint(x: 598, y: 468))
     ctx.strokePath()
 
     // Line 3
-    ctx.setStrokeColor(red: 1, green: 1, blue: 1, alpha: 0.42)
+    ctx.setStrokeColor(red: 1, green: 1, blue: 1, alpha: 0.44)
     ctx.setLineWidth(32)
-    ctx.move(to: CGPoint(x: 368, y: 354))
-    ctx.addLine(to: CGPoint(x: 528, y: 354))
+    ctx.move(to: CGPoint(x: 368, y: 350))
+    ctx.addLine(to: CGPoint(x: 530, y: 350))
     ctx.strokePath()
 
     NSGraphicsContext.restoreGraphicsState()
