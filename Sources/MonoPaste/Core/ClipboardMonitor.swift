@@ -146,16 +146,7 @@ public final class ClipboardMonitor: ObservableObject {
     }
 
     public static func classifyText(_ rawText: String) -> ClipKind {
-        let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmed.isEmpty,
-           trimmed.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
-           let url = URL(string: trimmed),
-           let scheme = url.scheme?.lowercased(),
-           (scheme == "http" || scheme == "https"),
-           url.host != nil {
-            return .link
-        }
-        return .text
+        ContentClassifier.classify(rawText).kind
     }
 
     // MARK: - Polling
@@ -192,12 +183,17 @@ public final class ClipboardMonitor: ObservableObject {
             options: [.urlReadingFileURLsOnly: true]
         ) as? [URL], !fileURLs.isEmpty {
             let joinedPaths = fileURLs.map(\.path).joined(separator: "\n")
+            let totalBytes = fileURLs.reduce(0) { sum, url in
+                let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.intValue ?? 0
+                return sum + size
+            }
             if !joinedPaths.isEmpty {
                 storage.saveTextClip(
                     kind: .file,
                     plainText: joinedPaths,
                     sourceBundleID: bundleID,
                     sourceAppName: appName,
+                    byteSize: totalBytes,
                     maxUnpinnedCount: maxLimit
                 )
             }
@@ -220,15 +216,18 @@ public final class ClipboardMonitor: ObservableObject {
             return
         }
 
-        // 5. URLs / Plain Text
+        // 5. URLs / Colors / Code / Plain Text
         if let text = pasteboard.string(forType: .string) ?? pasteboard.string(forType: .URL),
            !text.isEmpty {
-            let kind = Self.classifyText(text)
+            let classification = ContentClassifier.classify(text)
             storage.saveTextClip(
-                kind: kind,
+                kind: classification.kind,
                 plainText: text,
                 sourceBundleID: bundleID,
                 sourceAppName: appName,
+                languageHint: classification.languageHint,
+                colorHex: classification.colorHex,
+                byteSize: text.utf8.count,
                 maxUnpinnedCount: maxLimit
             )
         }
