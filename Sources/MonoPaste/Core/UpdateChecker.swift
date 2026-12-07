@@ -59,7 +59,7 @@ public final class UpdateChecker: ObservableObject {
     }
 
     /// Compares semantic versions like `v2.1.0` vs `2.0.0`.
-    public static func isVersion(_ remoteRaw: String, newerThan localRaw: String) -> Bool {
+    nonisolated public static func isVersion(_ remoteRaw: String, newerThan localRaw: String) -> Bool {
         let remote = parseVersionComponents(remoteRaw)
         let local = parseVersionComponents(localRaw)
         let maxCount = max(remote.count, local.count)
@@ -73,7 +73,7 @@ public final class UpdateChecker: ObservableObject {
         return false
     }
 
-    private static func parseVersionComponents(_ version: String) -> [Int] {
+    nonisolated private static func parseVersionComponents(_ version: String) -> [Int] {
         let cleaned = version
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased()

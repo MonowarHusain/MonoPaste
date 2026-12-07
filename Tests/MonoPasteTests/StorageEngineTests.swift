@@ -2,6 +2,7 @@ import AppKit
 import CoreGraphics
 import Foundation
 import ImageIO
+import SQLite3
 import Testing
 import UniformTypeIdentifiers
 @testable import MonoPaste
@@ -16,7 +17,7 @@ struct StorageEngineTests {
         try body(storage, tempDir)
     }
 
-    @Test("Save, fetch, filter, and search clips")
+    @Test("Save, fetch, filter, and search clips with FTS5")
     func saveFetchAndFilterClips() throws {
         try withTempStorage { storage, _ in
             let textClip = storage.saveTextClip(
@@ -31,15 +32,115 @@ struct StorageEngineTests {
                 sourceBundleID: "com.apple.Safari",
                 sourceAppName: "Safari"
             )
+            let colorClip = storage.saveTextClip(
+                kind: .color,
+                plainText: "#007AFF",
+                sourceBundleID: "com.figma.Desktop",
+                sourceAppName: "Figma",
+                colorHex: "#007AFF"
+            )
 
             #expect(textClip != nil)
             #expect(linkClip != nil)
-            #expect(storage.count() == 2)
-            #expect(storage.fetchClips(filter: .all).count == 2)
+            #expect(colorClip != nil)
+            #expect(storage.count() == 3)
+            #expect(storage.fetchClips(filter: .all).count == 3)
             #expect(storage.fetchClips(filter: .text).count == 1)
             #expect(storage.fetchClips(filter: .links).count == 1)
+            #expect(storage.fetchClips(filter: .colors).count == 1)
             #expect(storage.fetchClips(filter: .all, searchQuery: "imono").first?.id == linkClip?.id)
             #expect(storage.fetchClips(filter: .all, searchQuery: "Xcode").first?.id == textClip?.id)
+            #expect(storage.fetchClips(filter: .all, searchQuery: "#007").first?.id == colorClip?.id)
+        }
+    }
+
+    @Test("FTS5 indexes OCR text for instant screenshot search")
+    func fts5IndexesOCRText() throws {
+        try withTempStorage { storage, _ in
+            let pngData = try makeSolidPNGData(width: 200, height: 200)
+            let clip = try #require(storage.saveImageClip(
+                pngData: pngData,
+                pixelWidth: 200,
+                pixelHeight: 200,
+                sourceBundleID: "com.apple.screencaptureui",
+                sourceAppName: "Screenshot"
+            ))
+
+            storage.updateOCRText(id: clip.id, ocrText: "Invoice #4092 Total $1,250.00")
+
+            let results = storage.fetchClips(filter: .images, searchQuery: "invoi")
+            #expect(results.count == 1)
+            #expect(results.first?.id == clip.id)
+            #expect(results.first?.ocrText?.contains("4092") == true)
+        }
+    }
+
+    @Test("Automatic v1 -> v2 SQLite migration preserves rows and backfills FTS5")
+    func v1ToV2SchemaMigration() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MonoPasteMigration-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+
+        let dbURL = tempDir.appendingPathComponent("monopaste.sqlite")
+        var db: OpaquePointer?
+        #expect(sqlite3_open(dbURL.path, &db) == SQLITE_OK)
+
+        let v1SQL = """
+        CREATE TABLE clips (
+            id TEXT PRIMARY KEY,
+            content_hash TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            plain_text TEXT,
+            image_filename TEXT,
+            source_bundle_id TEXT,
+            source_app_name TEXT,
+            is_pinned INTEGER NOT NULL DEFAULT 0,
+            char_count INTEGER NOT NULL DEFAULT 0,
+            created_at REAL NOT NULL,
+            last_used_at REAL NOT NULL
+        );
+        INSERT INTO clips (id, content_hash, kind, plain_text, source_bundle_id, source_app_name, is_pinned, char_count, created_at, last_used_at)
+        VALUES ('\(UUID().uuidString)', 'abc123', 'text', 'Legacy v1 clip payload', 'com.apple.Notes', 'Notes', 1, 22, 1700000000, 1700000000);
+        PRAGMA user_version = 1;
+        """
+        #expect(sqlite3_exec(db, v1SQL, nil, nil, nil) == SQLITE_OK)
+        sqlite3_close(db)
+
+        // Open via v2 StorageEngine -> should migrate cleanly and index legacy row in FTS5
+        let storage = StorageEngine(baseDirectory: tempDir)
+        #expect(storage.count() == 1)
+        let migrated = storage.fetchClips(filter: .all, searchQuery: "Legacy")
+        #expect(migrated.count == 1)
+        #expect(migrated.first?.boardName == "General")
+        #expect(migrated.first?.isPinned == true)
+    }
+
+    @Test("Pin Boards and Encrypted JSON Backup/Restore round-trip")
+    func pinBoardsAndEncryptedBackupRoundTrip() throws {
+        try withTempStorage { sourceStorage, _ in
+            let clip = try #require(sourceStorage.saveTextClip(
+                kind: .code,
+                plainText: "SELECT * FROM clips;",
+                sourceBundleID: "com.apple.Terminal",
+                sourceAppName: "Terminal",
+                languageHint: "SQL"
+            ))
+            sourceStorage.assignBoard(id: clip.id, boardName: "Code", autoPin: true)
+
+            let codeBoardClips = sourceStorage.fetchClips(filter: .pinned, boardName: "Code")
+            #expect(codeBoardClips.count == 1)
+            #expect(codeBoardClips.first?.boardName == "Code")
+
+            let encrypted = try #require(sourceStorage.exportBackup(pinnedOnly: true, encryptionPassword: "secret-pass"))
+
+            try withTempStorage { targetStorage, _ in
+                let imported = try targetStorage.importBackup(data: encrypted, decryptionPassword: "secret-pass")
+                #expect(imported == 1)
+                let restored = targetStorage.fetchClips(filter: .pinned, boardName: "Code")
+                #expect(restored.first?.plainText == "SELECT * FROM clips;")
+                #expect(restored.first?.languageHint == "SQL")
+            }
         }
     }
 
