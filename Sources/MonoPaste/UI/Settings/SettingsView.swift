@@ -1,9 +1,11 @@
 import AppKit
 import Combine
 import SwiftUI
+import UniformTypeIdentifiers
 
 public enum SettingsTab: Hashable {
     case general
+    case boards
     case privacy
     case about
 }
@@ -12,6 +14,9 @@ public enum SettingsTab: Hashable {
 public final class SettingsViewModel: ObservableObject {
     @Published public var selectedTab: SettingsTab
     @Published public var newBundleID: String = ""
+    @Published public var newBoardName: String = ""
+    @Published public var backupPassword: String = ""
+    @Published public var backupStatusMessage: String?
     @Published public var showWipeConfirmation: Bool = false
     @Published public var isAccessibilityGranted: Bool = PasteInjector.isAccessibilityGranted
 
@@ -24,6 +29,51 @@ public final class SettingsViewModel: ObservableObject {
 
     public func refreshAccessibility() {
         isAccessibilityGranted = PasteInjector.isAccessibilityGranted
+    }
+
+    public func exportBackup(pinnedOnly: Bool) {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [UTType.json]
+        panel.nameFieldStringValue = pinnedOnly ? "MonoPaste-Pinned-Backup.json" : "MonoPaste-Backup.json"
+        panel.title = "Export MonoPaste Backup"
+
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let password = backupPassword.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let data = StorageEngine.shared.exportBackup(
+            pinnedOnly: pinnedOnly,
+            encryptionPassword: password.isEmpty ? nil : password
+        ) else {
+            backupStatusMessage = "Failed to encode backup."
+            return
+        }
+        do {
+            try data.write(to: url, options: .atomic)
+            backupStatusMessage = password.isEmpty
+                ? "Exported JSON backup to \(url.lastPathComponent)."
+                : "Exported AES-GCM encrypted backup to \(url.lastPathComponent)."
+        } catch {
+            backupStatusMessage = "Export error: \(error.localizedDescription)"
+        }
+    }
+
+    public func importBackup() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [UTType.json]
+        panel.allowsMultipleSelection = false
+        panel.title = "Restore MonoPaste Backup"
+
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let data = try Data(contentsOf: url)
+            let password = backupPassword.trimmingCharacters(in: .whitespacesAndNewlines)
+            let count = try StorageEngine.shared.importBackup(
+                data: data,
+                decryptionPassword: password.isEmpty ? nil : password
+            )
+            backupStatusMessage = "Restored \(count) items into local SQLite database."
+        } catch {
+            backupStatusMessage = "Restore failed: \(error.localizedDescription)"
+        }
     }
 }
 
@@ -48,6 +98,12 @@ public struct SettingsView: View {
                 }
                 .tag(SettingsTab.general)
 
+            boardsAndBackupTab
+                .tabItem {
+                    Label("Boards & Backup", systemImage: "square.grid.2x2")
+                }
+                .tag(SettingsTab.boards)
+
             privacyTab
                 .tabItem {
                     Label("Privacy & Exclusions", systemImage: "lock.shield")
@@ -61,7 +117,7 @@ public struct SettingsView: View {
                 .tag(SettingsTab.about)
         }
         .padding(18)
-        .frame(width: 540, height: 420)
+        .frame(width: 580, height: 455)
         .onAppear {
             viewModel.refreshAccessibility()
         }
@@ -91,12 +147,14 @@ public struct SettingsView: View {
                     Text("Copy to clipboard only").tag(false)
                 }
 
-                Toggle("Subtle sound feedback on paste", isOn: $settings.soundFeedbackEnabled)
+                Toggle("Subtle sound cues on capture, pin, and paste", isOn: $settings.soundFeedbackEnabled)
             } header: {
                 Text("Behavior & History")
             }
 
             Section {
+                Toggle("Check GitHub Releases weekly for updates", isOn: $settings.weeklyUpdateCheckEnabled)
+
                 HStack {
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 6) {
@@ -124,10 +182,95 @@ public struct SettingsView: View {
                     }
                 }
             } header: {
-                Text("Permissions")
+                Text("Permissions & Updates")
             }
         }
         .formStyle(.grouped)
+    }
+
+    // MARK: - Boards & Backup Tab
+
+    private var boardsAndBackupTab: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Custom Pin Boards")
+                    .font(.system(size: 13, weight: .semibold))
+
+                List {
+                    ForEach(settings.pinBoards, id: \.self) { board in
+                        HStack {
+                            Image(systemName: "pin.fill")
+                                .font(.system(size: 11))
+                                .foregroundColor(MonoTheme.accentBlue)
+                            Text(board)
+                                .font(.system(size: 12.5, weight: .medium))
+                            Spacer()
+                            if board == "General" {
+                                Text("Default")
+                                    .font(.system(size: 10.5))
+                                    .foregroundColor(.secondary)
+                            } else {
+                                Button {
+                                    settings.removePinBoard(board)
+                                } label: {
+                                    Image(systemName: "minus.circle.fill")
+                                        .foregroundColor(.secondary)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+                .frame(height: 130)
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .stroke(Color.primary.opacity(0.1), lineWidth: 1)
+                )
+
+                HStack(spacing: 8) {
+                    TextField("New Pin Board (e.g. Design, Snippets)", text: $viewModel.newBoardName)
+                        .textFieldStyle(.roundedBorder)
+                    Button("Add Board") {
+                        settings.addPinBoard(viewModel.newBoardName)
+                        viewModel.newBoardName = ""
+                    }
+                    .disabled(viewModel.newBoardName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("JSON / AES-GCM Encrypted Backup & Restore")
+                    .font(.system(size: 13, weight: .semibold))
+
+                SecureField("Optional password (leave blank for plain JSON)", text: $viewModel.backupPassword)
+                    .textFieldStyle(.roundedBorder)
+
+                HStack(spacing: 10) {
+                    Button("Export Pinned Boards…") {
+                        viewModel.exportBackup(pinnedOnly: true)
+                    }
+                    Button("Export Full History…") {
+                        viewModel.exportBackup(pinnedOnly: false)
+                    }
+                    Spacer()
+                    Button("Restore from Backup…") {
+                        viewModel.importBackup()
+                    }
+                }
+
+                if let status = viewModel.backupStatusMessage {
+                    Text(status)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundColor(MonoTheme.accentBlue)
+                }
+            }
+
+            Spacer(minLength: 0)
+        }
+        .padding(.top, 4)
     }
 
     // MARK: - Privacy Tab
@@ -243,14 +386,14 @@ public struct SettingsView: View {
             VStack(spacing: 4) {
                 Text("MonoPaste")
                     .font(.system(size: 20, weight: .bold))
-                Text("Version 1.0.0 · Universal macOS Binary")
+                Text("Version 2.0.0 · Flagship Apple Edition (Universal)")
                     .font(.system(size: 12, design: .monospaced))
                     .foregroundColor(.secondary)
             }
 
             VStack(alignment: .leading, spacing: 8) {
-                Label("Zero Telemetry & Zero Network Entitlements", systemImage: "wifi.slash")
-                Label("100% Local WAL-Mode SQLite3 & On-Disk Images", systemImage: "internaldrive")
+                Label("Zero Clipboard Telemetry · Optional GitHub Update Check Only", systemImage: "lock.shield")
+                Label("SQLite3 FTS5 + On-Device Apple Vision OCR", systemImage: "internaldrive")
                 Label("Open Source under the MIT License", systemImage: "checkmark.seal")
             }
             .font(.system(size: 12.5))
@@ -263,6 +406,11 @@ public struct SettingsView: View {
                 Link("GitHub Repository", destination: URL(string: "https://github.com/MonowarHusain/MonoPaste")!)
                 Text("·").foregroundColor(.secondary)
                 Link("iMono (imono.pro.bd)", destination: URL(string: "https://imono.pro.bd")!)
+                Text("·").foregroundColor(.secondary)
+                Button("Check for Updates") {
+                    UpdateChecker.shared.checkForUpdates(userInitiated: true)
+                }
+                .buttonStyle(.link)
             }
             .font(.system(size: 12.5, weight: .medium))
 

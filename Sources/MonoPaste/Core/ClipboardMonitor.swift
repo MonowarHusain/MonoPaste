@@ -200,6 +200,7 @@ public final class ClipboardMonitor: ObservableObject {
                     maxUnpinnedCount: maxLimit
                 ) {
                     stackManager.enqueue(saved)
+                    playCaptureSoundIfEnabled()
                 }
             }
             return
@@ -217,6 +218,7 @@ public final class ClipboardMonitor: ObservableObject {
                 maxUnpinnedCount: maxLimit
             ) {
                 stackManager.enqueue(savedImage)
+                playCaptureSoundIfEnabled()
                 if savedImage.ocrText == nil {
                     OCREngine.shared.processClip(savedImage, storage: storage)
                 }
@@ -239,8 +241,14 @@ public final class ClipboardMonitor: ObservableObject {
                 maxUnpinnedCount: maxLimit
             ) {
                 stackManager.enqueue(savedText)
+                playCaptureSoundIfEnabled()
             }
         }
+    }
+
+    private func playCaptureSoundIfEnabled() {
+        guard settings.soundFeedbackEnabled else { return }
+        NSSound(named: "Morse")?.play()
     }
 
     private func extractPNGData(from pasteboard: NSPasteboard) -> Data? {
