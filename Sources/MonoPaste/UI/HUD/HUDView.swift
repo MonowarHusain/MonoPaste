@@ -11,41 +11,62 @@ public struct HUDView: View {
     }
 
     public var body: some View {
-        VStack(spacing: 0) {
-            searchAndFilterHeader
+        ZStack {
+            VStack(spacing: 0) {
+                searchAndFilterHeader
 
-            if !viewModel.isAccessibilityGranted || viewModel.statusBannerMessage != nil {
-                accessibilityBanner
+                if !viewModel.isAccessibilityGranted || viewModel.statusBannerMessage != nil {
+                    accessibilityBanner
+                }
+
+                hairlineDivider
+
+                HStack(spacing: 0) {
+                    clipListPane
+                        .frame(width: 315)
+
+                    Rectangle()
+                        .fill(MonoTheme.hairlineBorderColor(for: colorScheme))
+                        .frame(width: 1)
+
+                    ClipPreviewPane(
+                        clip: viewModel.selectedClip,
+                        onPaste: { plainOnly in
+                            viewModel.pasteSelected(plainTextOnly: plainOnly)
+                        },
+                        onTogglePin: {
+                            viewModel.togglePinSelected()
+                        },
+                        onDelete: {
+                            viewModel.deleteSelected()
+                        }
+                    )
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                hairlineDivider
+
+                footerShortcutBar
             }
 
-            hairlineDivider
-
-            HStack(spacing: 0) {
-                clipListPane
-                    .frame(width: 315)
-
-                Rectangle()
-                    .fill(MonoTheme.hairlineBorderColor(for: colorScheme))
-                    .frame(width: 1)
-
-                ClipPreviewPane(
-                    clip: viewModel.selectedClip,
-                    onPaste: { plainOnly in
-                        viewModel.pasteSelected(plainTextOnly: plainOnly)
+            if viewModel.isQuickLookPresented, let clip = viewModel.selectedClip {
+                QuickLookPopoverView(
+                    clip: clip,
+                    onClose: {
+                        viewModel.isQuickLookPresented = false
                     },
-                    onTogglePin: {
-                        viewModel.togglePinSelected()
+                    onPaste: {
+                        viewModel.isQuickLookPresented = false
+                        viewModel.paste(clip, plainTextOnly: false)
                     },
-                    onDelete: {
-                        viewModel.deleteSelected()
+                    onCopyOCR: {
+                        viewModel.runQuickAction(.copyOCRText)
+                    },
+                    onStripTracking: {
+                        viewModel.runQuickAction(.stripURLTracking)
                     }
                 )
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-            hairlineDivider
-
-            footerShortcutBar
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(MonoTheme.surfaceColor(for: colorScheme))
