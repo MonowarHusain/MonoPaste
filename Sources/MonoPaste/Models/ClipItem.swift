@@ -3,25 +3,31 @@ import Foundation
 /// Represents the classification of a captured clipboard entry.
 public enum ClipKind: String, Codable, CaseIterable, Sendable {
     case text
+    case code
     case link
     case image
     case file
+    case color
 
     public var displayName: String {
         switch self {
         case .text: return "Text"
+        case .code: return "Code"
         case .link: return "Link"
         case .image: return "Image"
         case .file: return "File"
+        case .color: return "Color"
         }
     }
 
     public var symbolName: String {
         switch self {
         case .text: return "doc.text"
+        case .code: return "chevron.left.forwardslash.chevron.right"
         case .link: return "link"
         case .image: return "photo"
         case .file: return "folder"
+        case .color: return "paintpalette"
         }
     }
 }
@@ -31,14 +37,16 @@ public enum ClipFilter: String, CaseIterable, Identifiable, Sendable {
     case all = "All"
     case pinned = "Pinned"
     case text = "Text"
+    case code = "Code"
     case links = "Links"
     case images = "Images"
+    case colors = "Colors"
 
     public var id: String { rawValue }
 }
 
 /// Immutable value model representing a single clipboard history item stored in SQLite.
-public struct ClipItem: Identifiable, Equatable, Hashable, Sendable {
+public struct ClipItem: Identifiable, Equatable, Hashable, Codable, Sendable {
     public let id: UUID
     public let contentHash: String
     public let kind: ClipKind
@@ -50,6 +58,11 @@ public struct ClipItem: Identifiable, Equatable, Hashable, Sendable {
     public let charCount: Int
     public let createdAt: Date
     public var lastUsedAt: Date
+    public var ocrText: String?
+    public var boardName: String
+    public var languageHint: String?
+    public var colorHex: String?
+    public var byteSize: Int
 
     public init(
         id: UUID = UUID(),
@@ -62,7 +75,12 @@ public struct ClipItem: Identifiable, Equatable, Hashable, Sendable {
         isPinned: Bool = false,
         charCount: Int? = nil,
         createdAt: Date = Date(),
-        lastUsedAt: Date? = nil
+        lastUsedAt: Date? = nil,
+        ocrText: String? = nil,
+        boardName: String = "General",
+        languageHint: String? = nil,
+        colorHex: String? = nil,
+        byteSize: Int? = nil
     ) {
         self.id = id
         self.contentHash = contentHash
@@ -75,12 +93,28 @@ public struct ClipItem: Identifiable, Equatable, Hashable, Sendable {
         self.charCount = charCount ?? plainText?.count ?? 0
         self.createdAt = createdAt
         self.lastUsedAt = lastUsedAt ?? createdAt
+        self.ocrText = ocrText
+        self.boardName = boardName
+        self.languageHint = languageHint
+        self.colorHex = colorHex
+        self.byteSize = byteSize ?? (plainText?.utf8.count ?? 0)
     }
 
-    /// Approximate word count for text/link items.
+    /// Approximate word count for text/code/link items.
     public var wordCount: Int {
         guard let text = plainText, !text.isEmpty else { return 0 }
         return text.split { $0.isWhitespace || $0.isNewline }.count
+    }
+
+    /// Line count for text/code items.
+    public var lineCount: Int {
+        guard let text = plainText, !text.isEmpty else { return 0 }
+        return text.components(separatedBy: .newlines).count
+    }
+
+    /// Human-readable file or payload size.
+    public var formattedByteSize: String {
+        ByteCountFormatter.string(fromByteCount: Int64(max(0, byteSize)), countStyle: .file)
     }
 
     /// Single-line compact preview for list rows.

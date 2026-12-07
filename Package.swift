@@ -20,7 +20,9 @@ let package = Package(
                 .linkedFramework("Carbon"),
                 .linkedFramework("ApplicationServices"),
                 .linkedFramework("ServiceManagement"),
-                .linkedFramework("CryptoKit")
+                .linkedFramework("CryptoKit"),
+                .linkedFramework("Vision"),
+                .linkedFramework("UniformTypeIdentifiers")
             ]
         ),
         .testTarget(

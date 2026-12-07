@@ -109,7 +109,7 @@ public final class PasteInjector {
             }
 
             switch item.kind {
-            case .text:
+            case .text, .code, .color:
                 if let text = item.plainText {
                     success = pasteboard.setString(text, forType: .string)
                 }
